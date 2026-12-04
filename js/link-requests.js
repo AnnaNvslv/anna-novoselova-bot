@@ -25,16 +25,23 @@ async function openLinkRequests() {
   if (error) { toast(t('error')+': '+error.message, 'error'); return; }
   const rows = data || [];
   const body = rows.length ? rows.map(r => {
-    const who = [r.tg_name, r.username ? '@'+r.username : ''].filter(Boolean).join(' · ') || '—';
-    const when = new Date(r.created_at).toLocaleString(sr ? 'sr-Latn' : 'ru-RU', {day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'});
-    const q = r.phone ? _lrDigits(r.phone).slice(-8) : (r.message || r.tg_name || '');
+    const who = r.tg_name || (r.username ? '@'+r.username : '') || (sr?'Bez imena':'Без имени');
+    const when = new Date(r.created_at).toLocaleString(sr ? 'sr-Latn' : 'ru-RU', {day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit'});
+    const q = r.phone ? _lrDigits(r.phone).slice(-8) : (r.tg_name || r.username || '');
+    _lrReqs[r.id] = r;
+    const msgs = r.message ? String(r.message).split(' / ').filter(Boolean) : [];
+    const line = (lbl, val) => '<div class="text-sm"><span class="text-m">'+lbl+':</span> '+val+'</div>';
+    const info =
+      line('Telegram', r.username ? '<a href="https://t.me/'+encodeURIComponent(r.username)+'" target="_blank" rel="noopener">@'+_lrEsc(r.username)+'</a>' : '<span class="text-m">'+(sr?'nema korisničkog imena':'ника нет')+'</span>')+
+      (r.phone ? line(sr?'Telefon (nije u CRM)':'Телефон (нет в CRM)', _lrEsc(r.phone)) : line(sr?'Telefon':'Телефон', '<span class="text-m">'+(sr?'nije podelio':'не прислал')+'</span>'))+
+      (msgs.length ? line(sr?'Napisao':'Написал', msgs.map(m => '«'+_lrEsc(m)+'»').join('<br>')) : '')+
+      (!r.phone && !msgs.length ? '<div class="text-sm text-m">'+(sr?'Samo otvorio bota (QR), ništa nije poslao':'Только открыл бота (QR), ничего не прислал')+'</div>' : '')+
+      line(sr?'Prvi kontakt':'Первый контакт', when)+
+      line('Chat ID', '<span class="text-m">'+_lrEsc(r.chat_id)+'</span>')+
+      '<div id="lr-bm-'+r.id+'"></div>';
     return '<div class="lr-item" style="padding:12px 0;border-bottom:1px solid var(--border)">'+
       '<div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start"><div>'+
-        '<div style="font-weight:700">'+_lrEsc(who)+'</div>'+
-        (r.message ? '<div class="text-sm">'+(sr?'Napisao: ':'Написал: ')+'«'+_lrEsc(r.message)+'»</div>' : '')+
-        (r.phone ? '<div class="text-sm">'+(sr?'Telefon (nije u CRM): ':'Телефон (нет в CRM): ')+_lrEsc(r.phone)+'</div>' : '')+
-        (!r.phone && !r.message ? '<div class="text-sm text-m">'+(sr?'Samo otvorio bota (QR), broj nije podelio':'Только открыл бота (QR), номер не прислал')+'</div>' : '')+
-        '<div class="text-sm text-m">'+when+'</div>'+
+        '<div style="font-weight:700">'+_lrEsc(who)+'</div>'+info+
       '</div><button class="btn btn-ghost btn-sm" onclick="_lrDismiss(\''+r.id+'\')">'+(sr?'Odbaci':'Отклонить')+'</button></div>'+
       '<input class="lr-q" style="margin-top:8px;width:100%" placeholder="'+(sr?'Pretraga pacijenta: ime ili telefon':'Поиск пациента: имя или телефон')+'" value="'+_lrEsc(q)+'" oninput="_lrSearch(\''+r.id+'\',this.value)">'+
       '<div id="lr-res-'+r.id+'" style="margin-top:6px"></div>'+
@@ -58,9 +65,19 @@ async function openLinkRequests() {
       : 'Эти клиенты открыли бота или написали ему, но бот не нашёл их в CRM. Найдите пациента и нажмите «Привязать» — клиент начнёт получать уведомления о заказах. Если пациента ещё нет — «➕ Создать пациента».')+'</div>'+body+doneHtml+'</div>'+
     '<div class="modal-footer"><button class="btn btn-accent" onclick="closeModal()">OK</button></div></div>');
   rows.forEach(r => { const inp = document.querySelector('#lr-res-'+r.id); if (inp) _lrSearch(r.id, inp.previousElementSibling.value); });
+  rows.forEach(r => _lrBotMsgCount(r));
 }
 
 let _lrTimers = {};
+let _lrReqs = {};
+// Сколько сообщений бот уже отправил этому чату (журнал bot_messages)
+async function _lrBotMsgCount(r) {
+  try {
+    const {count} = await db.from('bot_messages').select('id', {count:'exact', head:true}).eq('chat_id', r.chat_id);
+    const el = document.getElementById('lr-bm-'+r.id);
+    if (el && count) el.innerHTML = '<div class="text-sm"><span class="text-m">'+(_lrSr()?'Bot mu je poslao':'Бот ему отправил')+':</span> '+count+' '+(_lrSr()?'poruka':'сообщ.')+'</div>';
+  } catch (e) {}
+}
 function _lrSearch(reqId, q) {
   clearTimeout(_lrTimers[reqId]);
   _lrTimers[reqId] = setTimeout(async () => {
@@ -85,11 +102,19 @@ function _lrSearch(reqId, q) {
         res = d2 || [];
       }
     }
+    // Пациент, у которого в карточке уже записан этот же ник Telegram (например, из онлайн-записи)
+    const rq = _lrReqs[reqId];
+    let nickIds = new Set();
+    if (rq && rq.username) {
+      const {data:byNick} = await db.from('patients').select('id,name,phone,telegram_chat_id').is('deleted_at', null).ilike('telegram_username', '%'+rq.username.replace(/[%_]/g,'')).limit(5);
+      (byNick || []).forEach(p => nickIds.add(p.id));
+      res = [...(byNick || []), ...res.filter(p => !nickIds.has(p.id))].slice(0, 8);
+    }
     const sr = _lrSr();
     const newBtn = '<button class="btn btn-accent btn-sm" onclick="_lrCreate(\''+reqId+'\')">➕ '+(sr?'Kreiraj pacijenta':'Создать пациента')+'</button>';
     box.innerHTML = (res.length ? res.map(p =>
       '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 0">'+
-        '<div><b>'+_lrEsc(p.name)+'</b>'+(p.phone?' <span class="text-sm text-m">'+_lrEsc(p.phone)+'</span>':'')+(p.telegram_chat_id?' <span class="badge badge-gray">'+(sr?'već povezan':'уже привязан')+'</span>':'')+'</div>'+
+        '<div><b>'+_lrEsc(p.name)+'</b>'+(p.phone?' <span class="text-sm text-m">'+_lrEsc(p.phone)+'</span>':'')+(nickIds.has(p.id)?' <span class="badge badge-gray">'+(sr?'isti nik':'совпал ник')+'</span>':'')+(p.telegram_chat_id?' <span class="badge badge-gray">'+(sr?'već povezan':'уже привязан')+'</span>':'')+'</div>'+
         '<button class="btn btn-accent btn-sm" onclick="_lrLink(\''+reqId+'\',\''+p.id+'\')">'+(sr?'Poveži':'Привязать')+'</button></div>').join('')
       : '') +
       (res.length

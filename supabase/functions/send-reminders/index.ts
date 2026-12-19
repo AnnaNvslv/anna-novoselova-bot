@@ -72,7 +72,7 @@ async function sendControlReminders(now: Date): Promise<number> {
 
   const { data: exams } = await db
     .from('examinations')
-    .select('id, patient_id, created_at, control_date, clinical, appointments(patient_chat_id), patients(name, telegram_chat_id, deleted_at)')
+    .select('id, patient_id, created_at, control_date, clinical, appointments(patient_chat_id), patients(name, phone, telegram_username, telegram_chat_id, deleted_at)')
     .is('deleted_at', null)
     .eq('control_notified', false)
     .not('control_date', 'is', null)
@@ -104,7 +104,7 @@ async function sendControlReminders(now: Date): Promise<number> {
 
     const name = (pt.name as string) || ''
     const chat_id = (ex.appointments as Record<string, unknown> | null)?.patient_chat_id || pt.telegram_chat_id
-    const crmLink = `${CRM_URL}#patient=${ex.patient_id}`
+    const tgLine = `👤 Telegram: ${tgWho(pt.telegram_username, chat_id)}${pt.phone ? '\n📞 ' + pt.phone : ''}`
     const due = ex.control_date <= todayStr ? 'уже подошёл' : `подходит ${dmy(ex.control_date)}`
 
     if (chat_id && myChatId) {
@@ -114,7 +114,7 @@ async function sendControlReminders(now: Date): Promise<number> {
 `🔔 У пациента ${due === 'уже подошёл' ? 'подошло' : 'подходит'} время: ${kindLabel} (дата ${dmy(ex.control_date)})
 
 Пациент: ${name}
-🗂 Профиль: ${crmLink}
+${tgLine}
 
 Пригласить его?`,
         { reply_markup: { inline_keyboard: [[
@@ -123,11 +123,20 @@ async function sendControlReminders(now: Date): Promise<number> {
         ]] } })
       sent++
     } else if (myChatId) {
-      await sendMessage(Number(myChatId), `🔔 Пациенту пора: ${kindLabel} (дата ${dmy(ex.control_date)}), но Telegram не привязан — свяжитесь вручную.\n\nПациент: ${name}\n🗂 Профиль: ${crmLink}`)
+      await sendMessage(Number(myChatId), `🔔 Пациенту пора: ${kindLabel} (дата ${dmy(ex.control_date)}), но Telegram не привязан — свяжитесь вручную.\n\nПациент: ${name}\n${tgLine}`)
     }
     await markDone()
   }
   return sent
+}
+
+// Telegram пациента для сообщений Анне: @ник (кликабельный в Telegram), а если ника нет —
+// ссылка на чат по chat_id (работает, т.к. пациент писал боту). Ссылку на CRM не даём.
+function tgWho(nick: unknown, chatId: unknown): string {
+  const n = String(nick || '').trim().replace(/^https?:\/\/t\.me\//i, '').replace(/^@+/, '').replace(/[^A-Za-z0-9_]/g, '')
+  if (n) return '@' + n
+  if (chatId) return `<a href="tg://user?id=${String(chatId).replace(/\D/g, '')}">открыть чат</a> (без ника)`
+  return 'не привязан'
 }
 
 serve(async () => {

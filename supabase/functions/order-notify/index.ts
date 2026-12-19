@@ -261,14 +261,25 @@ async function reminders(): Promise<number> {
   return n
 }
 
+// Telegram пациента для сообщений Анне: @ник (кликабельный в Telegram), а если ника нет —
+// ссылка на чат по chat_id (работает, т.к. пациент писал боту). Ссылку на CRM не даём.
+function tgWho(nick: unknown, chatId: unknown): string {
+  const n = String(nick || '').trim().replace(/^https?:\/\/t\.me\//i, '').replace(/^@+/, '').replace(/[^A-Za-z0-9_]/g, '')
+  if (n) return '@' + n
+  if (chatId) return `<a href="tg://user?id=${String(chatId).replace(/\D/g, '')}">открыть чат</a> (без ника)`
+  return 'не привязан'
+}
+
+function tgNickOnly(u: unknown): string { const t = tgWho(u, null); return t.startsWith('@') ? ' · ' + t : '' }
+
 async function digest(): Promise<string> {
   const chatId = await setting('my_chat_id'); if (!chatId) return 'no my_chat_id'
   const { data: rows } = await db.from('orders')
-    .select('id, status, order_date, created_at, ready_date, notify_ready_at, notify_reminder_at, order_number, type, patients(id, name, phone, telegram_chat_id, notify_off)')
+    .select('id, status, order_date, created_at, ready_date, notify_ready_at, notify_reminder_at, order_number, type, patients(id, name, phone, telegram_username, telegram_chat_id, notify_off)')
     .in('status', ['в работе', 'готов', 'переделка']).is('deleted_at', null).order('order_date')
   const work = (rows || []).filter((o: any) => o.status !== 'готов')
   const ready = (rows || []).filter((o: any) => o.status === 'готов')
-  const line = (o: any, extra: string) => `• ${esc(o.patients?.name || '—')}${o.order_number ? ' · №' + esc(o.order_number) : ''} — ${extra}`
+  const line = (o: any, extra: string) => `• ${esc(o.patients?.name || '—')}${o.patients ? ' · ' + tgWho(o.patients.telegram_username, o.patients.telegram_chat_id) : ''}${o.order_number ? ' · №' + esc(o.order_number) : ''} — ${extra}`
   const parts: string[] = [`📦 <b>Заказы на ${belgradeNow().toLocaleDateString('ru-RU')}</b>`]
   parts.push(`\n🔧 <b>В работе: ${work.length}</b>` + (work.length ? '\n' + work.map((o: any) => {
     const d = daysSince(o.order_date || o.created_at?.slice(0, 10))
@@ -278,8 +289,7 @@ async function digest(): Promise<string> {
     line(o, `ждёт ${daysSince(o.ready_date || o.notify_ready_at?.slice(0, 10))} дн.${o.notify_reminder_at ? ' · напоминание отправлено' : ''}`)).join('\n') : ''))
   const noBot = (rows || []).filter((o: any) => o.patients && (!o.patients.telegram_chat_id || o.patients.notify_off))
   if (noBot.length) parts.push(`\n⚠️ <b>Без связи с ботом</b> (написать лично):\n` + noBot.map((o: any) =>
-    `• ${esc(o.patients.name)}${o.patients.phone ? ' · ' + esc(o.patients.phone) : ''}${o.patients.notify_off ? ' (отказался от уведомлений)' : ''}`).join('\n'))
-  parts.push(`\n🗂 ${CRM_URL}`)
+    `• ${esc(o.patients.name)}${tgNickOnly(o.patients.telegram_username)}${o.patients.phone ? ' · ' + esc(o.patients.phone) : ''}${o.patients.notify_off ? ' (отказался от уведомлений)' : ''}`).join('\n'))
   if (!work.length && !ready.length) return 'nothing'
   return (await tg(chatId, parts.join('\n'))) ? 'digest sent' : 'tg error'
 }

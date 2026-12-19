@@ -322,6 +322,15 @@ async function handleStop(chat_id: number) {
   if (names.length) await notifyAnna(`🔕 Отказался(-ась) от уведомлений о заказах: ${names.join(', ')}\nВ CRM у пациента отмечено «Не присылать уведомления». Сообщите о готовности заказа лично.`)
 }
 
+// Telegram пациента для сообщений Анне: @ник (кликабельный в Telegram), а если ника нет —
+// ссылка на чат по chat_id (работает, т.к. пациент писал боту). Ссылку на CRM не даём.
+function tgWho(nick: unknown, chatId: unknown): string {
+  const n = String(nick || '').trim().replace(/^https?:\/\/t\.me\//i, '').replace(/^@+/, '').replace(/[^A-Za-z0-9_]/g, '')
+  if (n) return '@' + n
+  if (chatId) return `<a href="tg://user?id=${String(chatId).replace(/\D/g, '')}">открыть чат</a> (без ника)`
+  return 'не привязан'
+}
+
 async function notifyAnnaNewBooking(appt: Record<string, unknown>, patient: Record<string, unknown>, tgUsername: string | undefined, promo: PromoInfo | null = null) {
   const { data: r } = await db.from('settings').select('key,value').eq('key', 'my_chat_id')
   const myChatId = r?.[0]?.value
@@ -330,18 +339,14 @@ async function notifyAnnaNewBooking(appt: Record<string, unknown>, patient: Reco
   const dateLabel = formatDate(appt.date as string)
   const time = ((appt.time as string) || '').substr(0, 5)
   const patientName = (patient.name as string) || ''
-  const patientTg = tgUsername ? `@${tgUsername}` : ((patient.telegram_username as string) || '—')
-  const patientId = patient.id as string
-
-  const tgLink = tgUsername ? `\n👤 Telegram пациента: @${tgUsername}` : ''
-  const crmLink = `\n🗂 Профиль в CRM: ${CRM_URL}#patient=${patientId}`
+  const tgLink = `\n👤 Telegram: ${tgWho(tgUsername || patient.telegram_username, patient.telegram_chat_id)}`
 
   const msg = `📋 Пациент подтвердил запись через бота!
 
-Пациент: ${patientName}${tgLink}
+Пациент: ${escHtml(patientName)}${tgLink}
 📅 ${dateLabel} в ${time}
 Вид: ${appt.type}
-Номер: ${appt.appointment_number}${promoLineForAnna(promo)}${crmLink}`
+Номер: ${appt.appointment_number}${promoLineForAnna(promo)}`
 
   await sendMessage(Number(myChatId), msg)
 }
@@ -523,15 +528,12 @@ async function notifyAnnaCallback(appt: Record<string, unknown> | null, statusLi
 
   const patient = appt.patients as Record<string, unknown>
   const patientName = (patient?.name as string) || ''
-  const patientTg = (patient?.telegram_username as string) || ''
-  const patientId = (patient?.id as string) || ''
   const dateLabel = formatDate(appt.date as string)
   const time = ((appt.time as string) || '').substr(0, 5)
 
-  const tgLine = patientTg ? `\n👤 Telegram: ${patientTg}` : ''
-  const crmLine = `\n🗂 Профиль: ${CRM_URL}#patient=${patientId}`
+  const tgLine = `\n👤 Telegram: ${tgWho(patient?.telegram_username, patient?.telegram_chat_id || appt.patient_chat_id)}`
 
-  const msg = `${statusLine}\n\nПациент: ${patientName}${tgLine}\n📅 ${dateLabel} в ${time}\nНомер: ${appt.appointment_number}${crmLine}`
+  const msg = `${statusLine}\n\nПациент: ${escHtml(patientName)}${tgLine}\n📅 ${dateLabel} в ${time}\nНомер: ${appt.appointment_number}`
 
   await sendMessage(Number(myChatId), msg)
 }

@@ -28,6 +28,15 @@ function confIcon(c: string | null) {
   return '⏳'
 }
 
+// Telegram пациента для сообщений Анне: @ник (кликабельный в Telegram), а если ника нет —
+// ссылка на чат по chat_id (работает, т.к. пациент писал боту). Ссылку на CRM не даём.
+function tgWho(nick: unknown, chatId: unknown): string {
+  const n = String(nick || '').trim().replace(/^https?:\/\/t\.me\//i, '').replace(/^@+/, '').replace(/[^A-Za-z0-9_]/g, '')
+  if (n) return '@' + n
+  if (chatId) return `<a href="tg://user?id=${String(chatId).replace(/\D/g, '')}">открыть чат</a> (без ника)`
+  return 'не привязан'
+}
+
 serve(async (req) => {
   const url = new URL(req.url)
   const local = new Date(new Date().toLocaleString('en-US', { timeZone: 'Europe/Belgrade' }))
@@ -49,7 +58,7 @@ serve(async (req) => {
 
   const { data: appts, error } = await db
     .from('appointments')
-    .select('time, type, status, confirmation_status, patient_id, patients(name, phone)')
+    .select('time, type, status, confirmation_status, patient_id, patient_chat_id, patients(name, phone, telegram_username, telegram_chat_id)')
     .eq('date', dateStr)
     .is('deleted_at', null)
     .neq('status', 'отменён')
@@ -63,11 +72,11 @@ serve(async (req) => {
     text = `<b>${title}</b>\n\nЗаписей нет.`
   } else {
     const lines = appts.map((a) => {
-      const p = a.patients as { name?: string; phone?: string } | null
+      const p = a.patients as { name?: string; phone?: string; telegram_username?: string; telegram_chat_id?: number } | null
       const time = (a.time || '').slice(0, 5)
       const name = esc(p?.name || 'Без имени')
       const phone = p?.phone ? ` · ${esc(p.phone)}` : ''
-      return `${confIcon(a.confirmation_status)} <b>${time}</b> — <a href="${CRM_URL}#patient=${a.patient_id}">${name}</a>${phone}\n      ${esc(a.type || '')}`
+      return `${confIcon(a.confirmation_status)} <b>${time}</b> — ${name} · ${tgWho(p?.telegram_username, p?.telegram_chat_id || a.patient_chat_id)}${phone}\n      ${esc(a.type || '')}`
     })
     text = `<b>${title}</b>\n${appts.length} ${plural(appts.length)}\n\n${lines.join('\n\n')}\n\n✅ подтвердил · ⏳ без ответа · 🔄 просит перенос`
   }

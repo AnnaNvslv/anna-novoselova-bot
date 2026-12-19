@@ -45,6 +45,14 @@ async function promoLine(num: string, date: string): Promise<string> {
   }
 }
 
+// Telegram пациента для сообщений Анне: @ник, а если ника нет — ссылка на чат по chat_id.
+function tgWho(nick: unknown, chatId: unknown): string {
+  const n = String(nick || '').trim().replace(/^https?:\/\/t\.me\//i, '').replace(/^@+/, '').replace(/[^A-Za-z0-9_]/g, '')
+  if (n) return '@' + n
+  if (chatId) return `<a href="tg://user?id=${String(chatId).replace(/\D/g, '')}">открыть чат</a> (без ника)`
+  return 'ник не указан'
+}
+
 serve(async (req) => {
   if (req.method !== 'POST') return new Response('method not allowed', { status: 405 })
   try {
@@ -57,6 +65,12 @@ serve(async (req) => {
 
     const dt = new Date(date + 'T12:00:00')
     let msg = `📋 Новая запись онлайн!\n\nПациент: ${name}\nВид: ${typeName || ''}\n📅 ${dt.getDate()} ${MONTHS_G[dt.getMonth()]}, ${DAYS_FULL[dt.getDay()]}\n⏰ ${time}\nНомер: ${num}`
+    try {
+      const { data: ap } = await db.from('appointments').select('patient_chat_id, patients(telegram_username, telegram_chat_id)')
+        .eq('appointment_number', num).eq('date', date).limit(1)
+      const pt = (ap?.[0]?.patients || {}) as Record<string, unknown>
+      msg += `\n👤 Telegram: ${tgWho(pt.telegram_username, pt.telegram_chat_id || ap?.[0]?.patient_chat_id)}`
+    } catch (e) { console.error('tg lookup', e) }
     msg += await promoLine(num, date)
 
     await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, {

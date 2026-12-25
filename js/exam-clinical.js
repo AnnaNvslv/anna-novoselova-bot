@@ -164,6 +164,7 @@ function _clinPrintHtml(e, onlyKeys){
   const has = k => !!(c[k] && String(c[k]).trim());
   if (!Object.keys(c).some(has)) return '';
   const esc = (typeof _pe === 'function') ? _pe : _ce;
+  const sr = _prSR();   // печать на сербском: без русских подписей, значения через _T
   const out = [];
   (onlyKeys || Object.keys(CLIN_SECTIONS)).forEach(sk=>{
     const sec = CLIN_SECTIONS[sk];
@@ -179,22 +180,23 @@ function _clinPrintHtml(e, onlyKeys){
         if (!cols.length) return;
         // Одна колонка без заголовка → компактная строка «Daljina: … · Blizina: …»
         if (cols.length === 1 && !cols[0].l) {
-          kv.push({ l: row.lsr || row.l, ru: row.lsr ? row.l : '', v: rows.map(ln=>`${names[ln]}: ${esc(c[row.k+'_'+ln+'_'+cols[0].k])}`).join(' · ') });
+          kv.push({ l: row.lsr || row.l, ru: row.lsr && !sr ? row.l : '', v: rows.map(ln=>[ln,_T(c[row.k+'_'+ln+'_'+cols[0].k],row.l)]).filter(x=>x[1]).map(x=>`${names[x[0]]}: ${esc(x[1])}`).join(' · ') });
           return;
         }
         parts.push(`<div class="pc-sub">
-          ${row.l||row.lsr?`<div class="pc-sub-title">${esc(row.lsr||row.l)}${row.lsr&&row.l?` <span class="pc-ru">· ${esc(row.l)}</span>`:''}</div>`:''}
+          ${row.l||row.lsr?`<div class="pc-sub-title">${esc(row.lsr||row.l)}${row.lsr&&row.l&&!sr?` <span class="pc-ru">· ${esc(row.l)}</span>`:''}</div>`:''}
           <table class="pc-table" style="width:${32+cols.length*90}pt">
             <colgroup><col class="c-eye">${cols.map(()=>'<col style="width:90pt">').join('')}</colgroup>
-            <tr><th></th>${cols.map(cl=>`<th>${esc(cl.l)}</th>`).join('')}</tr>
-            ${rows.map(ln=>`<tr><td class="eye">${names[ln]}</td>${cols.map(cl=>`<td>${esc(c[row.k+'_'+ln+'_'+cl.k]||'')}</td>`).join('')}</tr>`).join('')}
+            <tr><th></th>${cols.map(cl=>`<th>${esc(_TL(cl.l))}</th>`).join('')}</tr>
+            ${rows.map(ln=>`<tr><td class="eye">${names[ln]}</td>${cols.map(cl=>`<td>${esc(_T(c[row.k+'_'+ln+'_'+cl.k],row.l||sec.title)||'')}</td>`).join('')}</tr>`).join('')}
           </table>
         </div>`);
         return;
       }
       if (!has(row.k)) return;
-      kv.push({ l: row.lsr || row.l, ru: row.lsr ? row.l : '', v: esc(c[row.k]), area: row.type==='area' });
+      kv.push({ l: row.lsr || row.l, ru: row.lsr && !sr ? row.l : '', v: esc(_T(c[row.k],row.l)), area: row.type==='area' });
     });
+    if (sr) for (let i = kv.length-1; i >= 0; i--) if (!kv[i].v) kv.splice(i, 1);
     if (!parts.length && !kv.length) return;
     // Простые поля — компактно текстом, строка на поле (раньше была таблица — занимала много места)
     const kvHtml = kv.length ? `<div class="pc-lines">${kv.map(i=>`<div><b>${esc(i.l)}${i.ru?` <span class="pc-ru">· ${esc(i.ru)}</span>`:''}:</b> <span${i.area?' style="white-space:pre-line"':''}>${i.v}</span></div>`).join('')}</div>` : '';

@@ -2,6 +2,7 @@
 // Подключается ПОСЛЕ exam.js и переопределяет _buildPrintCard, _buildPatientPrintCard,
 // _openPrintWindow (старые версии в exam.js больше не используются).
 // ═══ PRINT ═══
+// Режим «на сербском» — print-sr.js: _T (свободный текст), _TL (подписи), _TN (имя). Без него всё печатается как раньше.
 // Экранирование + переносы строк для свободного текста в печатных формах
 function _pe(v){
   if(v===null||v===undefined) return '';
@@ -9,7 +10,7 @@ function _pe(v){
 }
 function _pt(v){ return _pe(v).trim().replace(/\n{3,}/g,'\n\n'); }
 // Заголовок секции: сербский + русский в одну строку
-function _pcLabel(sr,ru){ return `<div class="pc-sec-label">${sr}${ru?`<span class="pc-ru"> · ${ru}</span>`:''}</div>`; }
+function _pcLabel(sr,ru){ return `<div class="pc-sec-label">${sr}${ru&&!_prSR()?`<span class="pc-ru"> · ${ru}</span>`:''}</div>`; }
 // Шапка документа
 function _pcHeader(doctor,docType,numLine,date){
   return `<div class="pc-header">
@@ -27,6 +28,7 @@ function _pcEyeTable(cols,od,os){
   const filled = v => v!==null && v!==undefined && String(v).trim()!=='';
   const keep = cols.map((c,i)=>filled(od[i])||filled(os[i]));
   if (!keep.some(Boolean)) return '';
+  od = od.map(v=>_T(v)); os = os.map(v=>_T(v));
   cols = cols.filter((c,i)=>keep[i]); od = od.filter((c,i)=>keep[i]); os = os.filter((c,i)=>keep[i]);
   // Фиксированная ширина колонок — Sph/Cyl/Ax выровнены во всех таблицах карты
   return `<table class="pc-table" style="width:${32+cols.length*66}pt">
@@ -37,7 +39,7 @@ function _pcEyeTable(cols,od,os){
     </table>`;
 }
 function _pcKV(items){
-  const f=items.filter(i=>i.val);
+  const f=items.map(i=>({...i,val:_T(i.val,i.label)})).filter(i=>i.val);
   if(!f.length) return '';
   return `<div class="pc-kv">${f.map(i=>`<span><b>${i.label}:</b> ${_pe(i.val)}</span>`).join('')}</div>`;
 }
@@ -66,7 +68,7 @@ function _recsHtml(text){
   flush();
   return `<div class="pc-recs2">${out}</div>`;
 }
-function _pcComment(v){ return v?`<div class="pc-comment">${_pt(v)}</div>`:''; }
+function _pcComment(v){ v=_T(v,'Комментарий'); return v?`<div class="pc-comment">${_pt(v)}</div>`:''; }
 
 async function _buildPrintCard(examId) {
   const{data:e}=await db.from('examinations').select('*').eq('id',examId).single();
@@ -79,7 +81,7 @@ async function _buildPrintCard(examId) {
   const date=e?fmtExamDate(e):fmt(today());
   const doctor=s.doctor_name||'Ana Novoselova';
 
-  const textSec=(sr,ru,val)=>val?`<div class="pc-sec">${_pcLabel(sr,ru)}<div class="pc-text">${_pt(val)}</div></div>`:'';
+  const textSec=(sr,ru,val)=>(val=_T(val,ru))?`<div class="pc-sec">${_pcLabel(sr,ru)}<div class="pc-text">${_pt(val)}</div></div>`:'';
 
   const rxBlock=(title,titleRu,rows,shared,comment)=>{
     if(!rows.some(r=>r.v1||r.v2||r.v3||r.v4)) return '';
@@ -109,24 +111,25 @@ async function _buildPrintCard(examId) {
         const isCL = c.type==='МКЛ';
         const od=_eyeLine(c.od_sph,c.od_cyl,c.od_ax, isCL?[['BC',c.bc],['DIA',c.dia]]:[['Prizma',c.od_prism],['PD',c.pd],['ADD',c.add]]);
         const os=_eyeLine(c.os_sph,c.os_cyl,c.os_ax, isCL?[]:[['Prizma',c.os_prism]]);
-        const meta=[c.lens_type?'Vrsta stakala: '+c.lens_type:'', c.cl_type?'Vrsta KS: '+c.cl_type:''].filter(Boolean).join(' · ');
+        const meta=[_T(c.lens_type,'Тип линз')?'Vrsta stakala: '+_T(c.lens_type,'Тип линз'):'', _T(c.cl_type,'Вид МКЛ')?'Vrsta KS: '+_T(c.cl_type,'Вид МКЛ'):''].filter(Boolean).join(' · ');
         return `<div class="pc-lines">
-          <div class="pc-lines-t">${_pe(c.type||'')}${c.duration?' · '+_pe(c.duration):''}</div>
-          ${od?`<div><b>OD:</b> ${_pe(od)}</div>`:''}${os?`<div><b>OS:</b> ${_pe(os)}</div>`:''}
-          ${meta?`<div>${_pe(meta)}</div>`:''}${c.note?`<div class="pc-lines-n">${_pt(c.note)}</div>`:''}
+          <div class="pc-lines-t">${_pe(_T(c.type,'Коррекция')||'')}${_T(c.duration)?' · '+_pe(_T(c.duration,'Коррекция, сколько носит')):''}</div>
+          ${od?`<div><b>OD:</b> ${_pe(_T(od,'OD'))}</div>`:''}${os?`<div><b>OS:</b> ${_pe(_T(os,'OS'))}</div>`:''}
+          ${meta?`<div>${_pe(meta)}</div>`:''}${_T(c.note,'Коррекция, примечание')?`<div class="pc-lines-n">${_pt(_T(c.note))}</div>`:''}
         </div>`;}).join('')}
-      ${ownVa?`<div class="pc-lines"><div><b>Visus OU u svojim naočarima:</b> ${_pe(ownVa)}</div></div>`:''}
+      ${ownVa?`<div class="pc-lines"><div><b>Visus OU u svojim naočarima:</b> ${_pe(_T(ownVa,'Visus OU в своих очках'))}</div></div>`:''}
     </div>` : '';
 
   const hasExamPrism = rx('exam_od_prism')||rx('exam_os_prism');
   const hasExam = hd(['exam_od_without','exam_os_without','exam_od_cosph','exam_os_cosph','exam_od_cyl','exam_os_cyl','exam_od_ax','exam_os_ax','exam_od_with','exam_os_with','exam_od_prism','exam_os_prism','exam_ou','exam_comment']) || !!e?.clinical?.va_ou_wo;
   const clin = keys => (typeof _clinPrintHtml==='function') ? _clinPrintHtml(e, keys) : '';
   const express = !!e?.express_pregled;
+  let recs = '';
 
   const html=`<div class="print-card">
     ${_pcHeader(doctor,'Karton optometrijskog pregleda'+(express?' <span class="pc-express">Ekspres pregled</span>':''),'',date)}
     <div class="pc-patient-block">
-      <div class="pc-patient-name">${_pe(p?.name||'')}</div>
+      <div class="pc-patient-name">${_pe(_TN(p?.name)||'')}</div>
       <div class="pc-patient-sub">${[age!==''&&age!==null?age+' god.':'',p?.dob?'D.r. '+fmt(p.dob):'',p?.patient_code?'ID: '+_pe(p.patient_code):''].filter(Boolean).join(' · ')}</div>
     </div>
     ${textSec('Razlog dolaska','Причина обращения',rx('visit_reason'))}
@@ -144,7 +147,7 @@ async function _buildPrintCard(examId) {
     ${clin(['kera'])}
     ${hasExam?`<div class="pc-sec">
       ${_pcLabel('Rezultati pregleda','Результаты обследования')}
-      ${e?.clinical?.va_ou_wo?`<div class="pc-lines" style="margin-bottom:4pt"><div><b>Visus OU bez korekcije:</b> ${_pe(e.clinical.va_ou_wo)}</div></div>`:''}
+      ${e?.clinical?.va_ou_wo?`<div class="pc-lines" style="margin-bottom:4pt"><div><b>Visus OU bez korekcije:</b> ${_pe(_T(e.clinical.va_ou_wo,'Visus OU без коррекции'))}</div></div>`:''}
       ${_pcEyeTable(
         ['Visus bez kor.','Sph','Cyl','Ax','Visus sa kor.'].concat(hasExamPrism?['Prizma']:[]),
         [rx('exam_od_without'),rx('exam_od_cosph'),rx('exam_od_cyl'),rx('exam_od_ax'),rx('exam_od_with')].concat(hasExamPrism?[rx('exam_od_prism')]:[]),
@@ -153,7 +156,7 @@ async function _buildPrintCard(examId) {
       ${_pcComment(rx('exam_comment'))}
     </div>`:''}
     ${clin(['subj','bino','accom','extra'])}
-    ${e?.clinical?.interim?`<div class="pc-interim"><b>Privremena korekcija za adaptaciju <span class="pc-ru" style="color:#b45309">· Промежуточная коррекция</span></b>Preporučuju se budžetska sočiva. Kontrolni pregled za 6–8 nedelja, zatim promena dioptrije ka punoj korekciji.<br><span style="color:#9a5a1e">Рекомендованы бюджетные линзы. Контроль через 6–8 недель, затем замена диоптрий в сторону полной коррекции.</span></div>`:''}
+    ${e?.clinical?.interim?`<div class="pc-interim"><b>Privremena korekcija za adaptaciju ${_prSR()?'':`<span class="pc-ru" style="color:#b45309">· Промежуточная коррекция</span>`}</b>Preporučuju se budžetska sočiva. Kontrolni pregled za 6–8 nedelja, zatim promena dioptrije ka punoj korekciji.${_prSR()?'':`<br><span style="color:#9a5a1e">Рекомендованы бюджетные линзы. Контроль через 6–8 недель, затем замена диоптрий в сторону полной коррекции.</span>`}</div>`:''}
     ${['far','comp','near'].concat(rxExtraList(e).map(x=>x.id)).map(k=>{
       // Рецепты на очки с назначением (основные + дополнительные) — rxGet в orders.js
       const r=rxGet(e,k); if(!r||!_rxDioptStr(e,k)) return '';
@@ -169,9 +172,9 @@ async function _buildPrintCard(examId) {
       ${_pcKV([{label:'BC',val:rx('rx_cl_od_bc')},{label:'DIA',val:rx('rx_cl_od_dia')},{label:'Preporučena KS',val:rx('rx_cl_od_type')}])}
       ${_pcComment(rx('rx_cl_comment'))}
     </div>`:''}
-    ${rx('recommendations').trim()?`<div class="pc-sec">
+    ${(recs=_T(rx('recommendations'),'Заключение')||'').trim()?`<div class="pc-sec">
       ${_pcLabel('Preporuke i zaključak','Рекомендации и заключение')}
-      ${_recsHtml(rx('recommendations'))}
+      ${_recsHtml(recs)}
     </div>`:''}
     ${e?.control_date?`<div class="pc-control"><span>Kontrolna poseta</span><b>${fmt(e.control_date)}</b></div>`:''}
     <div class="pc-footer">

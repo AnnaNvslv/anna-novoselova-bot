@@ -114,3 +114,13 @@ input.of-final{background:var(--green-l)!important;color:var(--text)!important;f
 .pn-t{width:100%;margin-top:6px;font:inherit;font-size:15px}
 .pn-b{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
 @media print{.pn,.pn-ic{display:none!important}}
+
+/* Печать на сербском: окно перевода */
+.pay-confirm-box.srw{max-width:640px}
+.srw-list{max-height:56vh;overflow:auto;margin-top:10px;padding-right:6px}
+.srw-r{margin-bottom:12px}
+.srw-r label{margin:0 0 3px;font-size:14px;color:var(--text)}
+.srw-r label span{color:var(--text-m)}
+.srw-r textarea{width:100%;font:inherit;font-size:15px;resize:vertical}
+.srw details{margin-top:4px}.srw summary{cursor:pointer;font-size:13.5px;color:var(--text-m);margin-bottom:8px}
+.srw-warn{min-height:20px;margin-top:8px;font-size:13.5px;font-weight:600;color:#92400e}

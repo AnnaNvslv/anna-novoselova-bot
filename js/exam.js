@@ -592,7 +592,8 @@ function _drawExam(p,e,visitNum,apptId,apptType){
       <button class="btn btn-ghost" onclick="saveBeforeEmail('${e?.id||''}','${apptId}','${pid}','${visitNum}','clinic')">📧 В оптику</button>
       <button class="btn btn-warn exam-unlock-btn" data-nolock onclick="examUnlock()">✏️ ${t('pt_edit')}</button>
       <button class="btn btn-ghost exam-edit-only" data-hotkey-save="1" title="Ctrl+S" onclick="saveExam('${e?.id||''}','${apptId}','${pid}','${visitNum}')">💾 ${t('btn_save')}</button>
-      <button class="btn btn-accent" onclick="saveAndPrint('${e?.id||''}','${apptId}','${pid}','${visitNum}')">🖨️ ${t('btn_print')}</button>
+      <button class="btn btn-accent" onclick="saveAndPrint('${e?.id||''}','${apptId}','${pid}','${visitNum}')">🖨️ ${t('btn_print')} RU</button>
+      <button class="btn btn-accent" onclick="saveAndPrint('${e?.id||''}','${apptId}','${pid}','${visitNum}','sr')">🖨️ ${t('btn_print')} SR</button>
     </div>
   </div>`;
   // Клинические поля (exam-clinical.js) тоже без плейсхолдеров
@@ -760,9 +761,9 @@ async function saveExam(id,apptId,patientId,visitNum){
   }
 }
 
-async function saveAndPrint(id,apptId,patientId,visitNum){
+async function saveAndPrint(id,apptId,patientId,visitNum,lang){
   const eid = _examIsLocked() ? (_currentExamId||id) : await saveExam(id,apptId,patientId,visitNum);
-  if(eid) await printExam(eid);
+  if(eid) await (lang==='sr' ? printExamSR(eid) : printExam(eid));
 }
 
 async function saveBeforeEmail(id,apptId,patientId,visitNum,target){

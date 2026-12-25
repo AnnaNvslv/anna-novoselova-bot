@@ -582,7 +582,8 @@ function _examTabHtml(exams, pid) {
     const menu = ddMenu([
       {label:'👁 '+t('pt_view'), fn:"openExamView('"+e.id+"','"+pid+"')"},
       {label:'✏️ '+t('pt_edit'), fn:"openExamView('"+e.id+"','"+pid+"',true)", hide:isErvin()},
-      {label:'🖨️ '+t('pt_print'), fn:"printExam('"+e.id+"')"},
+      {label:'🖨️ '+t('pt_print')+' RU', fn:"printExam('"+e.id+"')"},
+      {label:'🖨️ '+t('pt_print')+' SR', fn:"printExamSR('"+e.id+"')"},
       {label:'🗑 '+t('delete'), fn:"deleteExam('"+e.id+"')", danger:true, hide:!isAdmin()},
     ]);
     return '<details class="rx-visit"'+(i===0?' open':'')+'>'+

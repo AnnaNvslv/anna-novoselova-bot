@@ -321,6 +321,8 @@ async function confirmMergePatients(keepId, dropId, after) {
     toast(missing ? t('merge_need_sql') : (t('error')+': '+(error.message||'')), 'error');
     return;
   }
+  // Скрытые комментарии (видит только владелец) — тоже на оставшуюся карточку
+  await db.from('private_notes').update({patient_id: keepId}).eq('patient_id', dropId); _pnCache = null;
   const d = data || {};
   toast(t('merge_done')+' ('+t('appointments')+': '+(d.appointments||0)+', '+t('exam_card_short')+': '+(d.examinations||0)+', '+t('orders')+': '+(d.orders||0)+')');
   _mergeAll = [];
@@ -480,6 +482,7 @@ async function _renderPatientCard(pid) {
     '</div>'+
     ptSummaryHtml(p, A, O, E, promoMap, {lastVisit, visits:visitDates.size, paid:consult+paidOrders, debt, nextCtrl, planned})+
     (p.notes ? '<div class="pt-notes">📝 '+_escH(p.notes)+'</div>' : '')+
+    pnHtml('patient', pid)+
     '<div class="tab-bar pt-tabs">'+
       tabs.map(([k,l,n]) => '<div class="tab'+(_cardTab===k?' active':'')+'" onclick="_switchCardTab(\''+k+'\')">'+l+(n!==null ? ' <span class="tab-count">'+n+'</span>' : '')+'</div>').join('')+
     '</div>'+
@@ -633,14 +636,14 @@ function _orderTab(orders, pid, exams) {
         '<div style="min-width:0">'+
           '<div class="ord-title">'+_escH(o.type||'—')+
             (o.order_number ? ' <span class="badge badge-gray">№'+_escH(o.order_number)+'</span>' : '')+
-            ' <span class="badge '+(STATUS_BADGE[o.status]||'badge-gray')+'">'+statusLabel(o.status)+'</span>'+
+            ' <span class="badge '+(STATUS_BADGE[o.status]||'badge-gray')+'">'+statusLabel(o.status)+'</span>'+orderStageBadge(o)+
             (o.is_redo ? ' <span class="badge badge-warn">↻</span>' : '')+
             (o.counts_for_salary ? ' <span class="salary-badge">💰</span>' : '')+
           '</div>'+
           '<div class="ord-sub">'+fmtOrderDate(o)+(o.promised_date ? ' · '+t('promised_date')+': '+fmt(o.promised_date) : '')+(o.ready_date && !o.issued_date ? ' · '+t('ready_date_label')+': '+fmt(o.ready_date) : '')+(o.issued_date ? ' · '+t('issued_label')+': '+fmt(o.issued_date) : '')+'</div>'+
         '</div>'+
         '<div class="ord-actions">'+
-          (o.status==='в работе' && !isErvin() ? '<button class="btn btn-ghost btn-sm" onclick="updateOrderStatus(\''+o.id+'\',\'готов\')">'+t('mark_ready_btn')+'</button>' : '')+
+          (o.status==='в работе' && !isErvin() ? '<button class="btn btn-ghost btn-sm" onclick="updateOrderStatus(\''+o.id+'\',\'готов\')">'+(o.type==='Очки' && orderSets(o).length>1 ? _ofLbl('Всё готово','Sve spremno') : t('mark_ready_btn'))+'</button>' : '')+
           (o.status==='готов' && !isErvin() ? '<button class="btn btn-accent btn-sm" onclick="issueOrder(\''+o.id+'\')">'+t('issue_btn')+'</button>' : '')+
           menu+
         '</div>'+
@@ -653,6 +656,7 @@ function _orderTab(orders, pid, exams) {
         '<div><label>'+t('balance')+'</label><b class="'+(bal>0 && _ORDER_ACTIVE.includes(o.status)?'money-debt':'money-paid')+'">'+fmtMoney(bal)+'</b></div>'+
       '</div>'+
       (o.notes ? '<div class="ord-notes">'+_escH(o.notes)+'</div>' : '')+
+      pnHtml('order', o.id)+
     '</div>';
   }).join('');
 }

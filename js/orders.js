@@ -179,19 +179,22 @@ function orderSetsViewHtml(o, exMap) {
       '<div class="ord-lines">'+
         (!isCL ? line(t('frame'), s.frame_code, (+s.frame_price ? fmtMoney(s.frame_price) : '—')+disc(s.frame_disc)) : '')+
         line(isCL ? t('order_type_cl') : _ofLbl('Линзы','Stakla'), s.lens_name, +s.lens_price ? (qty>1 ? qty+' × '+fmtMoney(s.lens_price)+' = ' : '')+'<b>'+fmtMoney(lensSum)+'</b>'+disc(s.lens_disc) : '—')+
-      '</div></div>';
+      '</div>'+(typeof setStageHtml==='function'?setStageHtml(o,i):'')+'</div>';
   }).join('') + (o.work_price ? '<div class="ord-lines">'+line(t('work'), '', fmtMoney(o.work_price))+'</div>' : '');
 }
 
 function _ofLbl(ru, sr) { return _lang==='sr' ? sr : ru; }
-function _newSet(rx) { return {rx:rx||'', frame_code:'', frame_base:'', frame_disc:'', lens_name:'', lens_base:'', lens_disc:'', lens_qty:2}; }
+function _newSet(rx) { return {rx:rx||'', own:'', frame_code:'', frame_base:'', frame_disc:'', lens_name:'', lens_base:'', lens_disc:'', lens_qty:2}; }
 function _setFromStored(s) {
   return {rx: (s.exam_id && s.rx_type) ? s.exam_id+'|'+s.rx_type : '',
+    own:s.own||'', stage:s.stage||'', ready_date:s.ready_date||null, arrived_at:s.arrived_at||null,
     frame_code:s.frame_code||'', frame_base: (s.frame_base!=null ? s.frame_base : s.frame_price) || '', frame_disc:+s.frame_disc||'',
     lens_name:s.lens_name||'', lens_base: (s.lens_base!=null ? s.lens_base : s.lens_price) || '', lens_disc:+s.lens_disc||'',
     lens_qty: s.lens_qty!=null ? +s.lens_qty : 2};
 }
 function _ofIsCL() { return (document.getElementById('o-type') && document.getElementById('o-type').value) === 'МКЛ'; }
+
+function _ofIsGlasses() { return (document.getElementById('o-type') && document.getElementById('o-type').value) === 'Очки'; }
 
 function _ofSetsHtml() {
   const isCL = _ofIsCL();
@@ -207,6 +210,9 @@ function _ofSetsHtml() {
         (multi ? '<button type="button" class="of-set-del" title="'+_ofLbl('Убрать','Ukloni')+'" onclick="removeOrderSet('+i+')">×</button>' : '')+
       '</div>'+
       '<div id="o-rx-preview-'+i+'" class="of-set-prev" style="display:none"></div>'+
+      '<div class="of-field"'+(_ofIsGlasses()?'':' style="display:none"')+'><label>'+t('frame')+'</label><select id="o-own-'+i+'" onchange="ofSetInput('+i+',\'own\',this.value)">'+
+        [['',_ofLbl('Из оптики','Iz optike')],['left',_ofLbl('Клиента, оставил у нас','Klijenta, ostavio kod nas')],['later',_ofLbl('Клиента, принесёт позже','Klijenta, doneće kasnije')]]
+          .map(([k,l]) => '<option value="'+k+'"'+((s.own||'')===k?' selected':'')+'>'+l+'</option>').join('')+'</select></div>'+
       '<div class="of-row of-row-frame"'+(isCL?' style="display:none"':'')+'>'+
         '<div><label>'+t('frame')+' · '+_ofLbl('код','šifra')+'</label><input id="o-fcode-'+i+'" value="'+esc(s.frame_code)+'" oninput="ofSetInput('+i+',\'frame_code\',this.value)"></div>'+
         '<div><label>'+_ofLbl('цена','cena')+'</label>'+num('o-fprice-'+i, s.frame_base, 'frame_base', i)+'</div>'+
@@ -235,7 +241,7 @@ function ofSetInput(i, field, val) {
   if (!_ofSets[i]) return;
   _ofSets[i][field] = val;
   _modalDirty = true;
-  if (field !== 'rx' && field !== 'frame_code' && field !== 'lens_name') recalcOrder();
+  if (field !== 'own' && field !== 'rx' && field !== 'frame_code' && field !== 'lens_name') recalcOrder();
 }
 function addOrderSet() {
   _ofSets.push(_newSet(''));
@@ -333,7 +339,9 @@ async function renderOrders() {
     '<div class="topbar"><h1>'+t('orders')+'</h1>'+
     '<div class="topbar-actions"><div class="search-wrap"><input type="text" id="osearch" placeholder="'+t('search')+'" oninput="filterOrdersUI(this.value)"></div>'+
     (isAdmin() ? '<button class="btn btn-accent" onclick="openAddOrder()">+ '+t('new_order')+'</button>' : '')+
+    '<button class="btn btn-ghost" id="cm-open" style="display:none" onclick="openCmList()"></button>'+
     '</div></div><div class="content"><div class="spinner">'+t('loading')+'</div></div>';
+  cmRefreshCount();
   const {data:orders} = await db.from('orders')
     .select('*, patients(name,telegram_chat_id,telegram_username)')
     .is('deleted_at', null);
@@ -381,7 +389,7 @@ function _renderOrdersTable(list) {
       '<tr style="cursor:pointer" onclick="openOrderCard(\''+o.id+'\')" onmouseenter="this.style.background=\'var(--surface2)\'" onmouseleave="this.style.background=\'\'">'+
         '<td class="text-m" onclick="event.stopPropagation()">'+fmtOrderDate(o)+'</td>'+
         '<td onclick="event.stopPropagation()"><span class="table-name" style="cursor:pointer;color:var(--primary)" onclick="openPatientCard(\''+o.patient_id+'\')">'+(o.patients&&o.patients.name||'—')+'</span> '+tgTag(o.patients&&o.patients.telegram_username)+'</td>'+
-        '<td><span class="badge badge-gray" style="font-size:11px">'+(o.order_number||'—')+'</span>'+(o.is_redo ? ' <span class="badge badge-warn" style="font-size:10px">&#8635;</span>' : '')+'</td>'+
+        '<td><span class="badge badge-gray" style="font-size:11px">'+(o.order_number||'—')+'</span>'+(o.is_redo ? ' <span class="badge badge-warn" style="font-size:10px">&#8635;</span>' : '')+pnIcon(o.id)+'</td>'+
         '<td>'+_orderListItemsHtml(o)+'</td>'+
         '<td style="color:var(--text-l);font-size:13px;max-width:220px">'+_orderListRxHtml(o)+'</td>'+
         '<td class="money">'+fmtMoney(orderTotal(o))+'</td>'+
@@ -391,7 +399,7 @@ function _renderOrdersTable(list) {
             'background:'+(o.status==='выдан'?'var(--green-l)':o.status==='готов'?'var(--warn-l)':o.status==='отменен'||o.status==='возврат'?'var(--red-l)':'var(--surface2)')+';font-weight:600;cursor:pointer"'+
             ' onchange="updateOrderStatus(\''+o.id+'\',this.value)">'+
             ORDER_STATUSES_ALL.map(s => '<option '+(o.status===s?'selected':'')+' value="'+s+'">'+statusLabel(s)+'</option>').join('')+
-          '</select>'+
+          '</select>'+orderStageBadge(o)+
         '</td>'+
         '<td>'+(o.counts_for_salary ? '<span class="salary-badge">💰</span>' : '')+'</td>'+
         '<td onclick="event.stopPropagation()"><div class="appt-actions" style="margin-top:0">'+
@@ -411,6 +419,7 @@ async function openOrderCard(id) {
   if (!o) return;
   const bal = orderBalance(o);
   const displayDate = fmtOrderDate(o);
+  window._orderCardId = id;
 
   // Диоптрии рецепта, по которому оформлен заказ — подтягиваем отдельно,
   // т.к. карточку заказа можно открыть и не из списка «Заказы» (например, из карточки пациента).
@@ -424,9 +433,10 @@ async function openOrderCard(id) {
       '<div class="modal-header">'+
         '<div style="flex:1;min-width:0">'+
           '<span class="modal-title">'+t('orders')+' · <span style="cursor:pointer;color:var(--primary)" onclick="openPatientCard(\''+o.patient_id+'\')">'+(o.patients&&o.patients.name||'—')+'</span></span> '+tgTag(o.patients&&o.patients.telegram_username)+
-          '<div class="text-sm text-m mt-4">'+displayDate+' · <span class="badge '+(STATUS_BADGE[o.status]||'badge-gray')+'">'+statusLabel(o.status)+'</span>'+(o.is_redo ? ' · <span class="badge badge-warn">&#8635; Переделка</span>' : '')+(o.counts_for_salary ? ' · <span class="salary-badge">💰 10%</span>' : '')+'</div>'+
+          '<div class="text-sm text-m mt-4">'+displayDate+' · <span class="badge '+(STATUS_BADGE[o.status]||'badge-gray')+'">'+statusLabel(o.status)+'</span>'+orderStageBadge(o)+(o.is_redo ? ' · <span class="badge badge-warn">&#8635; Переделка</span>' : '')+(o.counts_for_salary ? ' · <span class="salary-badge">💰 10%</span>' : '')+'</div>'+
         '</div>'+
         '<div class="profile-actions">'+
+          (o.status==='в работе' && !isErvin() ? '<button class="btn btn-ghost btn-sm" onclick="closeModal();updateOrderStatus(\''+o.id+'\',\'готов\')">'+(o.type==='Очки' && orderSets(o).length>1 ? _ofLbl('Всё готово','Sve spremno') : t('mark_ready_btn'))+'</button>' : '')+
           (o.status==='готов' ? '<button class="btn btn-accent btn-sm" onclick="issueOrder(\''+o.id+'\');closeModal()">'+ t('issue_btn')+'</button>' : '')+
           (o.status==='выдан' && o.patients && o.patients.telegram_chat_id ? '<button class="btn btn-ghost btn-sm" onclick="sendFollowUpSurvey(\''+o.id+'\')">🔁</button>' : '')+
           ((o.type==='Очки'||o.type==='МКЛ') && !isErvin() ? '<button class="btn btn-ghost btn-sm" title="'+t('notify_resend')+'" onclick="orderNotifyMenu(\''+o.id+'\')">💬</button>' : '')+
@@ -454,6 +464,7 @@ async function openOrderCard(id) {
         '</div>'+
         (o.notes ? '<div class="form-group mt-12"><label>'+t('notes')+'</label><input value="'+o.notes+'" readonly></div>' : '')+
         (o.issued_date ? '<div class="text-sm text-m mt-8">'+t('issued_label')+': '+fmt(o.issued_date)+'</div>' : '')+
+        pnHtml('order', o.id)+
       '</div>'+
     '</div>'
   );
@@ -808,8 +819,9 @@ async function saveOrder(id) {
     const [exam_id, rx_type] = (st.rx||'').split('|');
     return {exam_id: exam_id||null, rx_type: rx_type||null,
       frame_code: isCL ? '' : (st.frame_code||'').trim(), frame_base: isCL ? 0 : Math.max(+st.frame_base||0,0), frame_disc: isCL ? 0 : Math.max(+st.frame_disc||0,0), frame_price: c.frame,
-      lens_name: (st.lens_name||'').trim(), lens_base: Math.max(+st.lens_base||0,0), lens_disc: Math.max(+st.lens_disc||0,0), lens_price: c.lensPer, lens_qty: c.qty};
-  }).filter(it => it.exam_id || it.frame_code || it.frame_base || it.lens_name || it.lens_base);
+      lens_name: (st.lens_name||'').trim(), lens_base: Math.max(+st.lens_base||0,0), lens_disc: Math.max(+st.lens_disc||0,0), lens_price: c.lensPer, lens_qty: c.qty,
+      ...(orderType === 'Очки' ? {own:st.own||'', stage:st.stage||'', ready_date:st.ready_date||null, arrived_at:st.arrived_at||null} : {})};
+  }).filter(it => it.own || it.exam_id || it.frame_code || it.frame_base || it.lens_name || it.lens_base);
   // Сводка в плоские поля (аналитика, дашборд, бюджет, orderTotal)
   const fFinal = items.reduce((a, it) => a + it.frame_price, 0);
   const lensSum = items.reduce((a, it) => a + it.lens_price*it.lens_qty, 0);
@@ -837,6 +849,7 @@ async function saveOrder(id) {
     notes: v('o-notes'),
     is_redo: isRedo
   };
+  let _msg = null;   // какое сообщение предложить отправить клиенту после сохранения
   try {
     if (id) {
       const st = v('o-status');
@@ -849,12 +862,16 @@ async function saveOrder(id) {
         if (bal > 0) { if (!await orderPayConfirm(bal)) return; data.prepayment = orderTotal(data); }
       }
       const {data:_old} = await db.from('orders').select('status').eq('id',id).single();
+      const _chg = _old && _old.status !== st;
+      if (_chg && orderType === 'Очки') data.items = itemsForStatus(items, st);
       const {error} = await db.from('orders').update({...data, status:st, ready_date, issued_date}).eq('id',id);
       if (error) throw error;
       toast(t('order_updated'));
-      if (st === 'готов' && _old && _old.status !== 'готов' && typeof orderNoBotCheck === 'function') orderNoBotCheck(id, 'ready');
+      if (_chg && st === 'готов') _msg = [id, 'ready'];
+      if (_chg && st === 'выдан') _msg = [id, 'issued'];
     } else {
       const stNew = v('o-status-new') || 'в работе';
+      if (stNew === 'выдан' && orderType === 'Очки') data.items = itemsForStatus(items, 'выдан');
       if (stNew === 'выдан') {
         const bal = orderTotal(data) - (+data.prepayment||0);
         if (bal > 0) { if (!await orderPayConfirm(bal)) return; data.prepayment = orderTotal(data); }
@@ -862,11 +879,12 @@ async function saveOrder(id) {
       const {data:_ins, error} = await db.from('orders').insert({...data, status: stNew, ...(stNew==='выдан' ? {issued_date: today()} : {})}).select('id').single();
       if (error) throw error;
       toast(t('order_created'));
-      if (_ins && stNew !== 'выдан' && typeof orderNoBotCheck === 'function') orderNoBotCheck(_ins.id, stNew === 'готов' ? 'ready' : 'new');
+      if (_ins) _msg = [_ins.id, stNew === 'выдан' ? 'issued' : 'new'];
     }
     if (od.date && od.prec === 'day') await recalcSalary(patient_id, od.date);
     if (curSection === 'patients' && _openPatientId === patient_id) _cardTab = 'orders';
     closeModal(); render();
+    if (_msg) orderMsg(_msg[0], _msg[1]);
   } catch(err) {
     console.error('saveOrder error:', err);
     alert('❌ ' + t('save_error') + ': ' + (err.message||''));
@@ -874,14 +892,18 @@ async function saveOrder(id) {
 }
 async function updateOrderStatus(id, status) {
   if (status === 'выдан') return issueOrder(id);
+  const {data:_o} = await db.from('orders').select('type,status,items,msg_log').eq('id',id).single();
   const updates = {status};
+  // Вернули в работу → прежние решения про «готов» и напоминания больше не действуют
+  if (_o && status === 'в работе') updates.msg_log = _o.msg_log && _o.msg_log.new ? {new:_o.msg_log.new} : {};
+  if (_o && _o.type === 'Очки' && Array.isArray(_o.items)) updates.items = itemsForStatus(_o.items, status);
   if (status==='готов') updates.ready_date = today();
   if (status==='выдан') updates.issued_date = today();
   const {error} = await db.from('orders').update(updates).eq('id',id);
   if (error) { toast(t('error')+': '+error.message, 'error'); return; }
   toast(t('status_updated')+': '+statusLabel(status));
   render();
-  if (status === 'готов' && typeof orderNoBotCheck === 'function') orderNoBotCheck(id, 'ready');
+  if (status === 'готов' && !(_o && _o.status === 'готов')) orderMsg(id, 'ready');
 }
 // Окно «Доплата по заказу» при выдаче: «Оплачено» → доплата внесена (prepayment = итог). Поверх любого модального окна.
 function orderPayConfirm(balance) {
@@ -901,10 +923,12 @@ async function issueOrder(id) {
   const {data:o} = await db.from('orders').select('*').eq('id',id).single();
   const bal = orderBalance(o);
   const upd = {status:'выдан', issued_date:today()};
+  if (o.type === 'Очки' && Array.isArray(o.items)) upd.items = itemsForStatus(o.items, 'выдан');
   if (bal > 0) { if (!await orderPayConfirm(bal)) { render(); return; } upd.prepayment = orderTotal(o); }
   const {error} = await db.from('orders').update(upd).eq('id',id);
   if (error) { toast(t('error')+': '+error.message, 'error'); return; }
   toast(t('issue_btn')+' ✓'); render();
+  if (o.status !== 'выдан') orderMsg(id, 'issued');
 }
 async function notifyOrderReady(id) {
   const {data:o} = await db.from('orders').select('*, patients(name,telegram_chat_id,telegram_username)').eq('id',id).single();
@@ -915,6 +939,7 @@ async function notifyOrderReady(id) {
     : 'Porudžbina je u potpunosti plaćena.';
   const msg = 'Zdravo!\n\nNaocare za '+o.patients.name+' su spremne!\n\n'+paymentText+'\n\nMožete ih preuzeti u bilo koje vreme koje vam odgovara.\n\nRadno vreme optike Ginter:\nradnim danima — 09:00–19:00\nsubota — 09:00–13:00\nnedelja — neradan dan.\n\nAko imate pitanja — obratite se Ani @AnnaNvslv 😊\n\nLep dan!';
   const ok = await tgSend(o.patients.telegram_chat_id, msg, {patient_id:o.patient_id, order_id:o.id, kind:'ready_manual'});
+  if (ok === null) return;
   toast(ok ? '📨 '+t('tg_sent') : t('tg_error'), ok ? 'success' : 'error');
 }
 async function sendFollowUpSurvey(orderId) {
@@ -928,6 +953,7 @@ async function sendFollowUpSurvey(orderId) {
     (cl ? '2️⃣ Комфортно ли в линзах в течение дня?\n👍 Да\n👎 Нет\n\n' : '2️⃣ Удобно ли сидит оправа?\n👍 Да\n👎 Нет\n\n')+
     'Напишите мне, пожалуйста, пару слов: @AnnaNvslv — отвечу лично.\n\nСпасибо! 🙏\nАнна';
   const ok = await tgSend(o.patients.telegram_chat_id, msg, {patient_id:o.patient_id, order_id:o.id, kind:'survey'});
+  if (ok === null) return;
   toast(ok ? '📨 '+t('tg_sent') : t('tg_error'), ok ? 'success' : 'error');
 }
 async function delOrder(id) {

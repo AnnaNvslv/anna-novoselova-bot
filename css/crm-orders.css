@@ -96,3 +96,21 @@ input.of-final{background:var(--green-l)!important;color:var(--text)!important;f
 .pay-confirm-t{font-size:15px;font-weight:600;color:var(--text-m)}
 .pay-confirm-sum{font-size:30px;font-weight:800;margin:8px 0 18px;color:var(--primary)}
 .pay-confirm-btns{display:flex;gap:10px;justify-content:center}
+
+/* 2026-12-25: сообщения клиенту, состояние пары, скрытые комментарии */
+.pay-confirm-box.cm-box{width:100%;max-width:520px;text-align:left}
+.cm-head{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:17px;margin-bottom:4px}
+.cm-box label{display:block;margin-top:10px}
+.cm-text{width:100%;height:min(46vh,360px);margin-top:4px;font:inherit;font-size:14.5px;line-height:1.5;resize:vertical}
+.cm-btns{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:10px;margin-top:14px}
+.cm-row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border)}
+.ord-stage{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 0}
+.ord-stage-r{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-left:auto}
+.pn{margin-top:10px}
+.pn-on{background:#fffbeb;border:1.5px dashed #f59e0b;border-radius:10px;padding:10px 14px}
+.pn-h{font-size:13px;font-weight:700;color:#92400e}
+.pn-r{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-top:4px}
+.pn-x{white-space:pre-wrap;font-size:15px}
+.pn-t{width:100%;margin-top:6px;font:inherit;font-size:15px}
+.pn-b{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
+@media print{.pn,.pn-ic{display:none!important}}

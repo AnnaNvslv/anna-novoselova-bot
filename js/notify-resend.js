@@ -1,13 +1,7 @@
 // ── 💬 Повторная отправка оповещений клиенту через бота (заказы и записи) ──
 // Меню выбора сообщения → подтверждение «точно отправить?» → отправка.
-// Заказы: order-notify {mode:'resend'}; записи: telegram-bot?crm=1. Обе функции пускают только сотрудников.
+// Заказы: окно с текстом (client-msg.js); записи: telegram-bot?crm=1. Функция пускает только сотрудников.
 
-const _NR_ORDER_KINDS = [
-  {k:'summary',  col:'notify_summary_at',  ru:'Заказ оформлен (сводка)',   sr:'Porudžbina primljena (pregled)', ok:o => true},
-  {k:'ready',    col:'notify_ready_at',    ru:'Заказ готов',                sr:'Porudžbina spremna',             ok:o => ['готов','выдан'].includes(o.status)},
-  {k:'reminder', col:'notify_reminder_at', ru:'Напоминание забрать заказ',  sr:'Podsetnik za preuzimanje',       ok:o => o.status === 'готов'},
-  {k:'issued',   col:'notify_issued_at',   ru:'Спасибо после выдачи',       sr:'Hvala posle izdavanja',          ok:o => o.status === 'выдан'},
-];
 const _NR_APPT_KINDS = [
   {k:'confirm', ru:'Подтверждение записи',                 sr:'Potvrda zakazivanja', ok:a => a.status !== 'отменён'},
   {k:'remind',  ru:'Напоминание о приёме (с кнопками ✅/🔄/❌)', sr:'Podsetnik za pregled (sa dugmadima)', ok:a => a.status === 'запланирован'},
@@ -40,23 +34,16 @@ function _nrMenu(title, sub, items, onPick) {
 }
 
 async function orderNotifyMenu(orderId) {
-  const {data:o} = await db.from('orders').select('*, patients(id,name,phone,telegram_chat_id,notify_off)').eq('id', orderId).single();
-  const p = o && o.patients; if (!o || !p) return;
+  const o = await _cmLoad(orderId), p = o && o.patients; if (!o || !p) return;
   if (o.type !== 'Очки' && o.type !== 'МКЛ') return toast(_nrWhy('not glasses / CL'));
-  const linked = p.telegram_chat_id && !p.notify_off;
+  const linked = p.telegram_chat_id && !p.notify_off, log = o.msg_log || {};
   const sub = '<b>' + _nrEsc(p.name) + '</b>' + (o.order_number ? ' · №' + _nrEsc(o.order_number) : '') + ' · ' + _nrEsc(statusLabel(o.status)) +
     (linked ? '' : '<br><span style="color:var(--red)">⚠️ ' + _nrWhy(p.notify_off ? 'opted out' : 'no chat') + '</span>');
-  const items = _NR_ORDER_KINDS.filter(x => x.ok(o)).map(x => ({
-    kind: x.k, label: _nrL(x.ru, x.sr), disabled: !linked,
-    note: o[x.col] ? _nrL('отпр. ', 'posl. ') + fmt(String(o[x.col]).slice(0,10)) : _nrL('не отправлялось', 'nije slato'),
-  }));
-  _nrMenu(_nrL('Оповещение по заказу', 'Obaveštenje o porudžbini'), sub, items, async it => {
-    if (!confirm(_nrL('Точно отправить клиенту в Telegram сообщение «', 'Zaista poslati klijentu u Telegram poruku „') + it.label + _nrL('»?\n', '“?\n') + p.name)) return;
-    const {data, error} = await db.functions.invoke('order-notify', {body:{mode:'resend', order_id:orderId, kind:it.kind}});
-    const r = data && data.result;
-    if (r === 'sent') { toast(_nrL('✅ Отправлено', '✅ Poslato')); if (_openPatientId) _renderPatientCard(_openPatientId); }
-    else toast(_nrL('Не отправлено: ', 'Nije poslato: ') + _nrWhy(r || (error && error.message)), 'error');
+  const items = cmManualKeys(o).map(k => {
+    const at = log[k] ? (log[k].r === 'sent' ? log[k].at : null) : (CM_COL[k] && o[CM_COL[k]]);
+    return {key:k, label:cmLabel(o, k), note: at ? _nrL('отпр. ', 'posl. ') + fmt(String(at).slice(0,10)) : _nrL('не отправлялось', 'nije slato')};
   });
+  _nrMenu(_nrL('Сообщение по заказу', 'Poruka o porudžbini'), sub, items, it => orderMsg(orderId, it.key, true));
 }
 
 async function apptNotifyMenu(apptId) {

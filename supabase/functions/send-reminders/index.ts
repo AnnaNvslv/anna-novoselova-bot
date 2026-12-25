@@ -29,7 +29,7 @@ async function logBot(chat_id: number | string, text: string, kind?: string) {
     if (error) console.error('bot_messages', error)
   } catch (e) { console.error('bot_messages', e) }
 }
-async function sendMessage(chat_id: number, text: string, extra: Record<string, unknown> = {}, kind?: string) {
+async function sendMessage(chat_id: number, text: string, extra: Record<string, unknown> = {}, kind?: string): Promise<boolean> {
   const r = await fetch(`${TG}/sendMessage`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -37,6 +37,49 @@ async function sendMessage(chat_id: number, text: string, extra: Record<string, 
   })
   const j = await r.json().catch(() => ({}))
   if (j.ok) await logBot(chat_id, text, kind)
+  return !!j.ok
+}
+
+// ── Одобрение Анной: сообщение клиенту кладём в notify_queue и спрашиваем Анну в Telegram.
+// Кнопки nqy_/nqn_/nqb_ обрабатывает telegram-bot. Нет ответа — клиенту ничего не уходит.
+const queueCard = (title: string, text: string, line = '') =>
+  `${title}\n\n<blockquote expandable>${text}</blockquote>${line ? `\n\n${line}` : ''}`
+async function askAnna(row: Record<string, unknown>, buttons?: { text: string; act: string }[][]): Promise<string> {
+  const { data: me } = await db.from('settings').select('value').eq('key', 'my_chat_id').maybeSingle()
+  if (!me?.value) return 'no my_chat_id'
+  const { data: q, error } = await db.from('notify_queue').insert(row).select('id').single()
+  if (error || !q) { if (error?.code !== '23505') console.error('notify_queue', error); return error?.code === '23505' ? 'already asked' : 'queue error' }
+  const kb = buttons || [[{ text: '✅ Отправить', act: 'nqy' }, { text: '❌ Не отправлять', act: 'nqn' }]]
+  const r = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      chat_id: Number(me.value), text: queueCard(String(row.title), String(row.text)), parse_mode: 'HTML', disable_web_page_preview: true,
+      reply_markup: { inline_keyboard: kb.map(l => l.map(b => ({ text: b.text, callback_data: `${b.act}_${q.id}` }))) },
+    }),
+  }).then(r => r.json()).catch(() => ({}))
+  if (!r.ok) { console.error('askAnna', r); await db.from('notify_queue').update({ status: 'error' }).eq('id', q.id); return 'ask error' }
+  await db.from('notify_queue').update({ anna_msg_id: r.result.message_id }).eq('id', q.id)
+  return 'asked'
+}
+// Снять с ожидания: вопрос устарел, кнопки у Анны убираем
+async function expireRows(rows: Record<string, any>[], why: string) {
+  if (!rows.length) return
+  const { data: me } = await db.from('settings').select('value').eq('key', 'my_chat_id').maybeSingle()
+  for (const q of rows) {
+    const { data: done } = await db.from('notify_queue').update({ status: 'expired', decided_at: new Date().toISOString() }).eq('id', q.id).eq('status', 'pending').select('id')
+    if (!done?.length || !q.anna_msg_id || !me?.value) continue
+    await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/editMessageText`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: Number(me.value), message_id: q.anna_msg_id, text: queueCard(q.title, q.text, `⌛ Не отправлено: ${why}`), parse_mode: 'HTML', disable_web_page_preview: true }),
+    }).catch(() => {})
+  }
+}
+
+// Время приёма (Белград, с учётом летнего/зимнего времени) → момент UTC
+function belgrade(date: string, time: string): Date {
+  const g = new Date(`${date}T${time.length === 5 ? time + ':00' : time}Z`)
+  const wall = (tz: string) => new Date(g.toLocaleString('en-US', { timeZone: tz })).getTime()
+  return new Date(g.getTime() - (wall('Europe/Belgrade') - wall('UTC')))
 }
 
 const BOOKING_URL = 'https://annanvslv.github.io/anna-novoselova-bot/booking.html'
@@ -45,6 +88,8 @@ const CRM_URL = 'https://annanvslv.github.io/anna-novoselova-bot/crm-v3.html'
 function ymd(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
+
+const escH = (t: unknown) => String(t ?? '').replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]!))
 
 function dmy(iso: string): string {
   const [y, m, d] = iso.split('-')
@@ -145,10 +190,16 @@ serve(async () => {
   let controlSent = 0
   try { controlSent = await sendControlReminders(now) } catch (e) { console.error('control reminders', e) }
 
+  // Анна не ответила вовремя — вопрос снимаем, клиенту ничего не уходит
+  try {
+    const { data: old } = await db.from('notify_queue').select('*').eq('status', 'pending').lt('expires_at', now.toISOString())
+    await expireRows(old || [], 'время вышло')
+  } catch (e) { console.error('expire', e) }
+
   // Все активные записи с chat_id, не отменённые
   const { data: appointments } = await db
     .from('appointments')
-    .select('*, patients(name, telegram_chat_id)')
+    .select('*, patients(name, telegram_username, telegram_chat_id)')
     .eq('status', 'запланирован')
     // neq сам по себе отбрасывает записи с пустым confirmation_status (NULL), а это все новые записи
     .or('confirmation_status.is.null,confirmation_status.neq.cancelled')
@@ -162,12 +213,18 @@ serve(async () => {
     const chat_id = appt.patient_chat_id || appt.patients?.telegram_chat_id
     if (!chat_id) continue
 
-    // Собираем datetime записи (Serbia = UTC+2, используем date+time напрямую)
-    const apptDatetime = new Date(`${appt.date}T${appt.time || '09:00'}+02:00`)
+    const apptDatetime = belgrade(appt.date, appt.time || '09:00')
     const diffMs = apptDatetime.getTime() - now.getTime()
     const diffH = diffMs / (1000 * 60 * 60)
 
-    // ── Напоминание за 24 часа ──
+    const askTitle = (what: string) => `💬 <b>Отправить клиенту?</b>\n${what}\n👤 ${escH(appt.patients?.name)} · ${tgWho(appt.patients?.telegram_username, chat_id)}\n🗓 ${formatDate(appt.date)}, ${(appt.time || '').substr(0, 5)}`
+    const base = { chat_id: Number(chat_id), patient_id: appt.patient_id, appointment_id: appt.id, check_val: `${appt.date} ${appt.time}` }
+
+    // Записался накануне или в тот же день — напоминаний и вопроса «Всё по плану?» нет
+    const booked = new Date(appt.created_at).toLocaleDateString('sv-SE', { timeZone: 'Europe/Belgrade' })
+    if ((Date.parse(appt.date) - Date.parse(booked)) / 86400000 <= 1) continue
+
+    // ── Напоминание за 24 часа: спрашиваем Анну (заодно и про напоминание за час) ──
     if (diffH > 23 && diffH <= 25 && !appt.reminder_24h_sent) {
       const dateLabel = formatDate(appt.date)
       const time = (appt.time || '').substr(0, 5)
@@ -185,7 +242,11 @@ serve(async () => {
 
 Всё по плану?`
 
-      await sendMessage(chat_id, text, {
+      // запись перенесли — прежний вопрос по ней неактуален
+      const { data: prev } = await db.from('notify_queue').select('*').eq('appointment_id', appt.id).eq('status', 'pending')
+      await expireRows(prev || [], 'запись перенесена')
+      const asked = await askAnna({ ...base, kind: 'appt_24h', text, title: askTitle('Напоминание о приёме за сутки'),
+        expires_at: belgrade(appt.date, '00:00').toISOString(), // текст «завтра» верен только до полуночи
         reply_markup: {
           inline_keyboard: [
             [{ text: '✅ Да, подтверждаю', callback_data: `confirm_${appt.id}` }],
@@ -193,22 +254,33 @@ serve(async () => {
             [{ text: '❌ Нет, отменить запись', callback_data: `cancel_${appt.id}` }],
           ],
         },
-      }, 'appt_24h')
-
-      await db.from('appointments').update({ reminder_24h_sent: true }).eq('id', appt.id)
+      }, [
+        [{ text: '✅ Отправить + за час до приёма', act: 'nqb' }],
+        [{ text: '✅ Только это', act: 'nqy' }, { text: '❌ Не отправлять', act: 'nqn' }],
+      ])
+      if (asked === 'asked') {
+        await db.from('notify_queue').insert({ ...base, kind: 'appt_1h', title: '-', text: '-', status: 'with24' })
+        // флаг = «обработано» (Анну спросили), а не «отправлено клиенту»
+        await db.from('appointments').update({ reminder_24h_sent: true }).eq('id', appt.id)
+      }
     }
 
-    // ── Напоминание за 1 час ──
+    // ── Напоминание за 1 час: уходит только при заранее полученном «да» ──
     if (diffH > 0.75 && diffH <= 1.25 && !appt.reminder_1h_sent) {
       const time = (appt.time || '').substr(0, 5)
-      const firstName = (appt.patients.name || '').split(' ')[1] || appt.patients.name || ''
-
-      await sendMessage(
-        chat_id,
-        `⏰ ${firstName}, напоминаем: через час ваш приём у Анны Новосёловой!\n\n🕒 ${time} · Trg Republike 25\n\nДо встречи! ✨`, {}, 'appt_1h'
-      )
-
-      await db.from('appointments').update({ reminder_1h_sent: true }).eq('id', appt.id)
+      const firstName = (appt.patients?.name || '').split(' ')[1] || appt.patients?.name || ''
+      const text = `⏰ ${firstName}, напоминаем: через час ваш приём у Анны Новосёловой!\n\n🕒 ${time} · Trg Republike 25\n\nДо встречи! ✨`
+      const { data: rows } = await db.from('notify_queue').select('id, status').eq('appointment_id', appt.id).eq('kind', 'appt_1h')
+        .neq('status', 'error').order('created_at', { ascending: false }).limit(1)
+      const row = rows?.[0]
+      if (row?.status === 'approved') {
+        const { data: claimed } = await db.from('notify_queue').update({ status: 'sending' }).eq('id', row.id).eq('status', 'approved').select('id')
+        if (claimed?.length) {
+          const ok = await sendMessage(Number(chat_id), text, {}, 'appt_1h')
+          await db.from('notify_queue').update({ status: ok ? 'sent' : 'error', text }).eq('id', row.id)
+          await db.from('appointments').update({ reminder_1h_sent: true }).eq('id', appt.id)
+        }
+      }
     }
   }
 

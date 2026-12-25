@@ -123,6 +123,7 @@ const _BOT_KIND = {
   ready: ['Бот: «заказ готов»','Bot: „spremno“'],
   reminder: ['Бот: напоминание забрать','Bot: podsetnik'],
   issued: ['Бот: спасибо после выдачи','Bot: hvala posle izdavanja'],
+  lenses: ['Бот: линзы поступили','Bot: stakla stigla'],
   ready_manual: ['Сообщение «очки готовы» (из CRM)','Poruka „spremno“ (iz CRM)'],
   survey: ['Опрос после выдачи','Anketa posle izdavanja'],
   appt_new: ['Сообщение о записи','Poruka o terminu'],

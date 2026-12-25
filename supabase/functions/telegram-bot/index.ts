@@ -161,7 +161,7 @@ async function handleStart(chat_id: number, username: string | undefined, payloa
     if (linked?.length) {
       const wasOff = linked.some(p => p.notify_off)
       await db.from('patients').update({ notify_off: false }).eq('telegram_chat_id', chat_id)
-      await sendMessage(chat_id, '✅ Уведомления о ваших заказах на очки включены.\n\nЕсли не хотите их получать, отправьте /stop', { reply_markup: { remove_keyboard: true } })
+      await sendMessage(chat_id, '✅ Уведомления о ваших заказах включены.\n\nЕсли не хотите их получать, отправьте /stop', { reply_markup: { remove_keyboard: true } })
       if (wasOff) await notifyAnna(`🔔 Снова включил(а) уведомления о заказах: ${linked.map(p => escHtml(String(p.name))).join(', ')}${username ? ' · @' + escHtml(username) : ''}`)
       return
     }
@@ -170,7 +170,7 @@ async function handleStart(chat_id: number, username: string | undefined, payloa
     await saveStartOnly(chat_id, username, [from?.first_name, from?.last_name].filter(Boolean).join(' '))
     await sendMessage(chat_id,
       'Здравствуйте! Это бот оптометриста Анны Новосёловой в оптике Ginter.\n\n' +
-      'Здесь будут приходить уведомления о вашем заказе на очки: когда заказ оформлен и когда очки готовы.\n\n' +
+      'Здесь будут приходить уведомления о вашем заказе: когда он оформлен и когда готов.\n\n' +
       'Чтобы мы нашли ваш заказ, нажмите кнопку ниже и поделитесь номером телефона — тем, что вы оставили в оптике 👇\n\n' +
       'Не хотите делиться номером? Просто напишите сюда имя и фамилию — Анна подключит вас вручную.\n\n' +
       'Записаться на приём: ' + BOOKING_URL,
@@ -265,7 +265,7 @@ async function handleContact(chat_id: number, username: string | undefined, cont
     if (open?.length) await db.from('bot_link_requests').update(done).eq('id', open[0].id)
     else await db.from('bot_link_requests').insert({ chat_id, message: null, ...done })
   }
-  await sendMessage(chat_id, '✅ Готово! Теперь сюда будут приходить уведомления о ваших заказах на очки.\n\nЕсли не хотите получать уведомления, отправьте /stop', removeKb)
+  await sendMessage(chat_id, '✅ Готово! Теперь сюда будут приходить уведомления о ваших заказах.\n\nЕсли не хотите получать уведомления, отправьте /stop', removeKb)
   if (myChatId) await sendMessage(Number(myChatId), `🔗 Клиент поделился номером ${escHtml(phone)} — Telegram привязан к карточке: ${matches.map(p => escHtml(String(p.name))).join(', ')}${username ? `\n(ник в Telegram: @${escHtml(username)})` : ''}`)
 }
 // ── Запрос на ручную привязку (номер не найден / клиент написал имя): попадает в CRM → «Ждут привязки» ──
@@ -302,7 +302,7 @@ async function handleFreeText(chat_id: number, username: string | undefined, fro
     // уже привязан: подсказываем, как включить уведомления / куда писать
     await sendMessage(chat_id, linked.every(p => p.notify_off)
       ? 'Уведомления о заказах сейчас выключены. Чтобы включить их снова, отправьте /start\n\nВопросы: @AnnaNvslv'
-      : 'Вы уже подключены к уведомлениям о заказах на очки ✅\n\nЕсли есть вопросы, напишите Анне: @AnnaNvslv', { reply_markup: { remove_keyboard: true } })
+      : 'Вы уже подключены к уведомлениям о заказах ✅\n\nЕсли есть вопросы, напишите Анне: @AnnaNvslv', { reply_markup: { remove_keyboard: true } })
     return
   }
   const { data: r } = await db.from('settings').select('value').eq('key', 'my_chat_id').maybeSingle()
@@ -434,6 +434,58 @@ ${why}
   await finish(ok ? '✅ Приглашение отправлено пациенту' : '⚠️ Не удалось отправить (пациент мог заблокировать бота) — свяжитесь вручную')
 }
 
+// ── Напоминания о приёме с согласия Анны (notify_queue): nqy_ — отправить, nqb_ — отправить + за час до приёма, nqn_ — не отправлять ──
+async function handleQueue(act: string, id: string, chat_id: number, message_id: number) {
+  if (!(await isAnna(chat_id))) return
+  const { data: q } = await db.from('notify_queue').select('*').eq('id', id).single()
+  if (!q) return
+  const show = (text: string, line: string) => fetch(`${TG}/editMessageText`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      chat_id, message_id, parse_mode: 'HTML', disable_web_page_preview: true,
+      text: `${q.title}\n\n<blockquote expandable>${text}</blockquote>\n\n${line}`,
+      reply_markup: { inline_keyboard: [] },
+    }),
+  })
+  if (q.status !== 'pending') return // двойное нажатие или вопрос уже снят
+  const now = new Date().toISOString()
+  // Забираем строку атомарно, чтобы двойной тап не отправил дважды
+  const claim = async (status: string) => {
+    const { data } = await db.from('notify_queue').update({ status, decided_at: now }).eq('id', id).eq('status', 'pending').select('id')
+    return !!data?.length
+  }
+  const set1h = (status: string) => db.from('notify_queue').update({ status, decided_at: now }).eq('appointment_id', q.appointment_id).eq('kind', 'appt_1h').eq('status', 'with24')
+
+  if (act === 'nqn') {
+    if (!(await claim('declined'))) return
+    if (q.kind === 'appt_24h') await set1h('declined')
+    await show(q.text, '❌ Клиенту ничего не отправлено')
+    return
+  }
+
+  // Записи на приём
+  const { data: a } = await db.from('appointments').select('date, time, status, confirmation_status, deleted_at').eq('id', q.appointment_id).single()
+  const stale = !a || a.deleted_at || a.status !== 'запланирован' || a.confirmation_status === 'cancelled' ? 'запись отменена или закрыта'
+    : `${a.date} ${a.time}` !== q.check_val ? 'запись перенесена'
+    : q.expires_at && new Date(q.expires_at) < new Date() ? 'время вышло' : ''
+  if (stale) { if (await claim('expired')) await show(q.text, `⌛ Не отправлено: ${stale}`); return }
+
+  if (q.kind === 'appt_1h') {
+    if (await claim('approved')) await show(q.text, '✅ Отправлю клиенту за час до приёма')
+    return
+  }
+  if (!(await claim('sending'))) return
+  const res = await fetch(`${TG}/sendMessage`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chat_id: q.chat_id, text: q.text, parse_mode: 'HTML', ...(q.reply_markup ? { reply_markup: q.reply_markup } : {}) }),
+  }).then(r => r.json()).catch(() => ({}))
+  await db.from('notify_queue').update({ status: res.ok ? 'sent' : 'error' }).eq('id', id)
+  await set1h(res.ok && act === 'nqb' ? 'approved' : 'declined')
+  if (res.ok) await logBot(q.chat_id, q.text, q.kind)
+  await show(q.text, !res.ok ? '⚠️ Telegram не принял сообщение (клиент мог заблокировать бота)'
+    : act === 'nqb' ? '✅ Отправлено. Второе напоминание уйдёт за час до приёма' : '✅ Отправлено клиенту')
+}
+
 async function handleCallback(callback_query: Record<string, unknown>) {
   const chat_id = (callback_query.from as Record<string,unknown>).id as number
   const data = callback_query.data as string
@@ -452,6 +504,11 @@ async function handleCallback(callback_query: Record<string, unknown>) {
   // Черновики историй / «О себе» — кнопки работают только у Анны, логика в функции stories
   if (act === 'st') {
     if (await isAnna(chat_id)) await callStories({ action: 'cb', data })
+    return
+  }
+
+  if (act === 'nqy' || act === 'nqb' || act === 'nqn') {
+    await handleQueue(act, id, chat_id, message_id)
     return
   }
 

@@ -133,11 +133,11 @@ async function _lrLink(reqId, patientId) {
   const {error} = await db.from('patients').update(upd).eq('id', patientId);
   if (error) { toast(t('error')+': '+error.message, 'error'); return; }
   await db.from('bot_link_requests').update({resolved_at: new Date().toISOString(), patient_id: patientId}).eq('id', reqId);
-  await tgSend(r.chat_id, '✅ Готово! Теперь сюда будут приходить уведомления о ваших заказах на очки.\n\nЕсли не хотите получать уведомления, отправьте /stop', {patient_id: patientId, kind: 'linked'});
-  // Открытые заказы: отправить то, что клиент пропустил (сводку для «в работе», «готово» для «готов»)
+  await tgSend(r.chat_id, '✅ Готово! Теперь сюда будут приходить уведомления о ваших заказах.\n\nЕсли не хотите получать уведомления, отправьте /stop', {patient_id: patientId, kind: 'linked'});
+  // Открытые заказы: предложить отправить то, что клиент пропустил (сводку для «в работе», «готово» для «готов»)
   const {data:orders} = await db.from('orders').select('id,status').eq('patient_id', patientId).in('status', ['в работе','готов']).in('type', ['Очки','МКЛ']).is('deleted_at', null);
   for (const o of orders || []) {
-    try { await db.functions.invoke('order-notify', {body: {order_id: o.id, event: 'insert'}}); } catch (e) { console.error(e); }
+    orderMsg(o.id, o.status === 'готов' ? 'ready' : 'new', 'once');
   }
   toast(sr ? 'Povezano ✓' : 'Привязано ✓');
   _lrAfter();
@@ -166,7 +166,7 @@ async function _lrCreate(reqId) {
   const {data:np, error} = await db.from('patients').insert(row).select('id').single();
   if (error) { toast(t('error')+': '+error.message, 'error'); return; }
   await db.from('bot_link_requests').update({resolved_at: new Date().toISOString(), patient_id: np.id}).eq('id', reqId);
-  try { await tgSend(r.chat_id, '✅ Готово! Теперь сюда будут приходить уведомления о ваших заказах на очки.\n\nЕсли не хотите получать уведомления, отправьте /stop', {patient_id: np.id, kind: 'linked'}); } catch (e) { console.error(e); }
+  try { await tgSend(r.chat_id, '✅ Готово! Теперь сюда будут приходить уведомления о ваших заказах.\n\nЕсли не хотите получать уведомления, отправьте /stop', {patient_id: np.id, kind: 'linked'}); } catch (e) { console.error(e); }
   const {count} = await db.from('bot_link_requests').select('id', {count:'exact', head:true}).is('resolved_at', null);
   sessionStorage.setItem('crm_lr_shown', String(count || 0));
   toast(sr ? 'Pacijent kreiran i povezan ✓' : 'Пациент создан и привязан ✓');
@@ -204,18 +204,6 @@ function _lrIntlPhone(phone) {
   else if (d.startsWith('0')) d = '381' + d.slice(1);   // сербский номер без кода страны
   return d;
 }
-function _lrReadyText(o, p) {
-  const parts = String(p.name || '').trim().split(/\s+/);
-  const first = p.first_name || parts[1] || parts[0] || '';
-  const cl = o.type === 'МКЛ';
-  const bal = orderBalance(o);
-  return 'Здравствуйте, ' + first + '!\n\n' +
-    (cl ? 'Ваш заказ на контактные линзы пришёл 🎉 Забрать линзы можно в любое удобное время.' : 'Ваши очки готовы 🎉 Забрать их можно в любое удобное время.') + '\n\n' +
-    'Режим работы оптики Ginter:\nпн–пт 9:00–20:00\nсб 9:00–14:00\nвс — выходной\n\n' +
-    'Trg Republike 25, Novi Sad — https://maps.app.goo.gl/LJerB2rskqhnhES48\n\n' +
-    (bal > 0 ? 'К доплате: ' + fmtMoney(bal) + ', картой или наличными.' : 'Заказ оплачен полностью.') + '\n\n' +
-    'Чтобы в следующий раз получать уведомления в Telegram: ' + BOT_ORDER_LINK;
-}
 function _lrOverlay(html) {
   const w = document.createElement('div');
   w.className = 'pay-confirm';
@@ -224,7 +212,7 @@ function _lrOverlay(html) {
   document.body.appendChild(w);
   return w;
 }
-// kind: 'new' — заказ только что оформлен, 'ready' — заказ готов
+// Клиент без бота, заказ только что оформлен: подсказка про QR (готовность и остальное — orderMsg → _lrManual)
 async function orderNoBotCheck(orderId, kind) {
   try {
     const {data:o} = await db.from('orders').select('*, patients(id,name,first_name,phone,telegram_chat_id,notify_off)').eq('id', orderId).single();
@@ -233,15 +221,14 @@ async function orderNoBotCheck(orderId, kind) {
     if (o.type !== 'Очки' && o.type !== 'МКЛ') return;
     const sr = _lrSr();
     const qrNote = sr
-      ? 'Zamolite klijenta da skenira QR kod na kartici „Google" na kasi i pritisne „Podeli broj" — tada će bot sam javiti kad je porudžbina spremna.'
-      : 'Попросите клиента отсканировать QR-код на карточке «Google» на кассе и нажать «Поделиться номером» — тогда бот сам сообщит, когда заказ будет готов.';
+      ? 'Zamolite klijenta da skenira QR kod na kartici „Google" na kasi i pritisne „Podeli broj" — tada ćete moći da mu pišete preko bota.'
+      : 'Попросите клиента отсканировать QR-код на карточке «Google» на кассе и нажать «Поделиться номером» — тогда ему можно будет писать через бота.';
     if (kind === 'new') {
       _lrOverlay('<div style="font-weight:700;font-size:16px;margin-bottom:8px">⚠️ '+(sr?'Klijent nije povezan sa botom':'Клиент не подключён к боту')+'</div>'+
         '<div style="margin-bottom:6px"><b>'+_lrEsc(p.name)+'</b></div><div class="text-sm" style="margin-bottom:14px">'+qrNote+'</div>'+
         '<div style="text-align:right"><button class="btn btn-accent" data-close>OK</button></div>');
       return;
     }
-    _lrManual(o, p, _lrReadyText(o, p), sr?'nije povezan sa botom — bot mu neće pisati.':'не подключён к боту — бот ему не напишет.');
   } catch (e) { console.error('orderNoBotCheck', e); }
 }
 // Окно «написать клиенту самому»: текст + Viber / WhatsApp / Скопировать
@@ -267,16 +254,6 @@ function _lrManual(o, p, text, why) {
 }
 
 // ── 🔔 Напомнить клиенту забрать заказ (кнопка у заказа «готов»; работает и для старых заказов) ──
-function _lrRemindText(o, p) {
-  const parts = String(p.name || '').trim().split(/\s+/);
-  const first = p.first_name || parts[1] || parts[0] || '';
-  const bal = orderBalance(o);
-  return 'Здравствуйте, ' + first + '! Напоминаем, что ' +
-    (o.type === 'МКЛ' ? 'ваши контактные линзы пришли и ждут' : 'ваши очки готовы и ждут') +
-    ' вас в оптике Ginter, Trg Republike 25. Режим работы: пн–пт 9–20, сб 9–14.' +
-    (bal > 0 ? '\nК доплате: ' + fmtMoney(bal) + ', картой или наличными.' : '') +
-    '\nhttps://maps.app.goo.gl/LJerB2rskqhnhES48';
-}
 // Кнопка 🔔 ставится рядом с каждой кнопкой «Выдать» (список заказов, карточка заказа, карточка пациента) —
 // «Выдать» показывается только у заказов «готов», поэтому orders.js / patients.js не трогаем.
 (function () {
@@ -292,24 +269,4 @@ function _lrRemindText(o, p) {
   let t = 0;
   new MutationObserver(() => { clearTimeout(t); t = setTimeout(add, 50); }).observe(document.body, {childList: true, subtree: true});
 })();
-async function orderRemind(orderId) {
-  const sr = _lrSr();
-  try {
-    const {data:o} = await db.from('orders').select('*, patients(id,name,first_name,phone,telegram_chat_id,notify_off)').eq('id', orderId).single();
-    const p = o && o.patients;
-    if (!o || !p) return;
-    if (o.status !== 'готов') return toast(sr ? 'Porudžbina nije spremna' : 'Заказ не в статусе «готов»');
-    if (o.type !== 'Очки' && o.type !== 'МКЛ') return toast(sr ? 'Samo za naočare i KS' : 'Только для очков и МКЛ');
-    if (p.notify_off) return _lrManual(o, p, _lrRemindText(o, p), sr?'se odjavio od obaveštenja bota.':'отказался от уведомлений бота.');
-    if (!p.telegram_chat_id) return _lrManual(o, p, _lrRemindText(o, p), sr?'nije povezan sa botom — bot mu neće pisati.':'не подключён к боту — бот ему не напишет.');
-    const last = o.notify_reminder_at ? fmt(String(o.notify_reminder_at).slice(0,10)) : '';
-    const q = (sr ? 'Poslati podsetnik u Telegram klijentu ' : 'Отправить клиенту в Telegram напоминание забрать заказ?\n') + p.name +
-      (last ? (sr ? '\nPoslednji podsetnik: ' : '\nПоследнее напоминание: ') + last : '');
-    if (!confirm(q)) return;
-    const {data, error} = await db.functions.invoke('order-notify', {body:{mode:'remind', order_id:orderId}});
-    const r = data && data.result;
-    if (r === 'sent') toast(sr ? '✅ Podsetnik poslat' : '✅ Напоминание отправлено');
-    else if (r === 'no chat' || r === 'opted out') _lrManual(o, p, _lrRemindText(o, p), sr?'nije povezan sa botom.':'не подключён к боту.');
-    else toast((sr ? 'Nije poslato: ' : 'Не отправлено: ') + (r || (error && error.message) || '?'));
-  } catch (e) { console.error('orderRemind', e); toast(sr ? 'Greška' : 'Ошибка'); }
-}
+async function orderRemind(orderId) { return orderMsg(orderId, 'remind:ready', true); }
